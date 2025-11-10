@@ -1,0 +1,2 @@
+# FantasyBot
+analyze fantasy league
