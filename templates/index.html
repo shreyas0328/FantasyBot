@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - FantasyBot{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="header-section">
+        <h1>Fantasy League Dashboard</h1>
+        <div class="stats-bar">
+            <span class="stat-item">Teams: <strong id="team-count">{{ teams|length }}</strong></span>
+            <span class="stat-item">Players: <strong id="player-count">{{ players_count }}</strong></span>
+            <button class="btn btn-primary" onclick="loadCSV()">Load CSV</button>
+        </div>
+    </div>
+    
+    <div class="section">
+        <h2>Matchup Probability Matrix</h2>
+        <p class="info-text">Weekly matchup probabilities based on 7 active players per team (~3.5 games/week)<br>
+        <strong>Green</strong> = High win chance (≥70%) | <strong>Yellow</strong> = Medium (50-70%) | <strong>Red</strong> = Low (&lt;50%)</p>
+        <div id="matchup-table-container" class="matchup-table-container">
+            <table class="matchup-table" id="matchup-table">
+                <thead>
+                    <tr>
+                        <th>Team</th>
+                        <!-- Team headers will be populated by JavaScript -->
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- Table rows will be populated by JavaScript -->
+                </tbody>
+            </table>
+        </div>
+        <div id="loading" class="loading" style="display: none;">Loading matchups...</div>
+    </div>
+    
+    <div class="section">
+        <h2>Detailed Matchups</h2>
+        <div id="detailed-matchups">
+            <!-- Detailed matchups will be populated by JavaScript -->
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let teams = [];
+let matchupMatrix = {};
+
+// Load teams and matchups on page load
+document.addEventListener('DOMContentLoaded', function() {
+    loadTeams();
+    loadMatchups();
+    setInterval(loadMatchups, 30000); // Refresh every 30 seconds
+});
+
+function loadTeams() {
+    fetch('/api/teams')
+        .then(response => response.json())
+        .then(data => {
+            teams = data;
+            document.getElementById('team-count').textContent = teams.length;
+            if (teams.length > 0) {
+                loadMatchups();
+            }
+        })
+        .catch(error => console.error('Error loading teams:', error));
+}
+
+function loadMatchups() {
+    document.getElementById('loading').style.display = 'block';
+    
+    fetch('/api/matchup-matrix')
+        .then(response => response.json())
+        .then(data => {
+            matchupMatrix = data;
+            
+            // Check if we have any teams
+            const teamNames = Object.keys(matchupMatrix);
+            if (teamNames.length < 2) {
+                document.getElementById('matchup-table-container').innerHTML = 
+                    '<p class="info-text">Add at least 2 teams to see matchups</p>';
+                document.getElementById('loading').style.display = 'none';
+                return;
+            }
+            
+            renderMatchupTable();
+            renderDetailedMatchups();
+            document.getElementById('loading').style.display = 'none';
+        })
+        .catch(error => {
+            console.error('Error loading matchups:', error);
+            document.getElementById('loading').style.display = 'none';
+            document.getElementById('matchup-table-container').innerHTML = 
+                '<p class="info-text">Error loading matchups. Check console for details.</p>';
+        });
+}
+
+function renderMatchupTable() {
+    const table = document.getElementById('matchup-table');
+    const thead = table.querySelector('thead tr');
+    const tbody = table.querySelector('tbody');
+    
+    // Clear existing content
+    thead.innerHTML = '<th>Team</th>';
+    tbody.innerHTML = '';
+    
+    // Add team headers
+    teams.forEach(team => {
+        const th = document.createElement('th');
+        th.textContent = team.name;
+        thead.appendChild(th);
+    });
+    
+    // Add rows
+    teams.forEach(team1 => {
+        const row = document.createElement('tr');
+        const teamCell = document.createElement('td');
+        teamCell.textContent = team1.name;
+        teamCell.className = 'team-name-cell';
+        row.appendChild(teamCell);
+        
+        teams.forEach(team2 => {
+            const cell = document.createElement('td');
+            if (team1.name === team2.name) {
+                cell.textContent = '-';
+                cell.className = 'diagonal-cell';
+            } else {
+                const prob = matchupMatrix[team1.name]?.[team2.name] || 0;
+                cell.textContent = (prob * 100).toFixed(1) + '%';
+                cell.className = getProbabilityClass(prob);
+            }
+            row.appendChild(cell);
+        });
+        
+        tbody.appendChild(row);
+    });
+}
+
+function renderDetailedMatchups() {
+    const container = document.getElementById('detailed-matchups');
+    container.innerHTML = '';
+    
+    fetch('/api/matchups')
+        .then(response => response.json())
+        .then(matchups => {
+            matchups.forEach(matchup => {
+                const card = document.createElement('div');
+                card.className = 'matchup-card';
+                
+                const prob = matchup.probability * 100;
+                const probClass = getProbabilityClass(matchup.probability);
+                
+                card.innerHTML = `
+                    <div class="matchup-header">
+                        <h3>${matchup.team1} vs ${matchup.team2}</h3>
+                        <div class="win-probability ${probClass}">
+                            ${matchup.team1} Win: ${prob.toFixed(1)}%
+                        </div>
+                    </div>
+                    <div class="matchup-score">
+                        <span class="score">${matchup.team1_wins}</span>
+                        <span class="separator">-</span>
+                        <span class="score">${matchup.team2_wins}</span>
+                    </div>
+                    <div class="category-breakdown">
+                        ${Object.entries(matchup.category_results).map(([cat, data]) => {
+                            let score1, score2;
+                            if (cat === 'FG%' || cat === 'FT%') {
+                                score1 = (data.team1 * 100).toFixed(1) + '%';
+                                score2 = (data.team2 * 100).toFixed(1) + '%';
+                            } else {
+                                score1 = data.team1.toFixed(1);
+                                score2 = data.team2.toFixed(1);
+                            }
+                            return `
+                            <div class="category-item">
+                                <span class="category-name">${cat}:</span>
+                                <span class="category-score">${score1} vs ${score2}</span>
+                                <span class="category-winner">→ ${data.winner}</span>
+                            </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `;
+                
+                container.appendChild(card);
+            });
+        })
+        .catch(error => console.error('Error loading detailed matchups:', error));
+}
+
+function getProbabilityClass(prob) {
+    if (prob >= 0.7) return 'high-prob';
+    if (prob >= 0.5) return 'medium-prob';
+    return 'low-prob';
+}
+
+function loadCSV() {
+    const csvPath = prompt('Enter CSV file path:', 'FantasyPros_Rest_of_Season_NBA_Projections___Fantasy_Basketball.csv');
+    if (!csvPath) return;
+    
+    fetch('/api/load-csv', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({csv_path: csvPath})
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            alert(`Successfully loaded ${data.count} players!`);
+            document.getElementById('player-count').textContent = data.count;
+        } else {
+            alert('Error: ' + data.message);
+        }
+    })
+    .catch(error => {
+        alert('Error loading CSV: ' + error);
+    });
+}
+</script>
+{% endblock %}
+

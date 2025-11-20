@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+
+{% block title %}Teams - FantasyBot{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="header-section">
+        <h1>Team Management</h1>
+        <button class="btn btn-primary" onclick="showCreateTeamModal()">Create Team</button>
+    </div>
+    
+    <div class="section">
+        <div id="teams-list">
+            <!-- Teams will be populated by JavaScript -->
+        </div>
+    </div>
+</div>
+
+<!-- Create Team Modal -->
+<div id="create-team-modal" class="modal" style="display: none;">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2>Create New Team</h2>
+            <button class="close-btn" onclick="closeModal()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group">
+                <label>Team Name:</label>
+                <input type="text" id="team-name-input" class="form-input" placeholder="Enter team name">
+            </div>
+            <div class="form-group">
+                <label>Owner:</label>
+                <input type="text" id="team-owner-input" class="form-input" placeholder="Enter owner name">
+            </div>
+            <div class="form-group">
+                <label>Search Players:</label>
+                <input type="text" id="player-search" class="form-input" placeholder="Search players..." onkeyup="searchPlayers()">
+            </div>
+            <div class="player-selection">
+                <div class="available-players">
+                    <h3>Available Players</h3>
+                    <div id="players-list" class="players-list"></div>
+                </div>
+                <div class="selected-players">
+                    <h3>Selected Players (9 required, 7 active)</h3>
+                    <div id="selected-players-list" class="players-list"></div>
+                    <div class="lineup-section">
+                        <h4>Active Lineup (7 players)</h4>
+                        <div id="lineup-players-list" class="players-list"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-primary" onclick="createTeam()">Create Team</button>
+                <button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let allPlayers = [];
+let selectedPlayers = [];
+let activeLineup = [];
+
+document.addEventListener('DOMContentLoaded', function() {
+    loadPlayers();
+    loadTeams();
+});
+
+function loadPlayers() {
+    fetch('/api/players')
+        .then(response => response.json())
+        .then(data => {
+            allPlayers = data;
+            renderPlayersList();
+        })
+        .catch(error => console.error('Error loading players:', error));
+}
+
+function searchPlayers() {
+    const search = document.getElementById('player-search').value.toLowerCase();
+    fetch(`/api/players?search=${encodeURIComponent(search)}`)
+        .then(response => response.json())
+        .then(data => {
+            allPlayers = data;
+            renderPlayersList();
+        })
+        .catch(error => console.error('Error searching players:', error));
+}
+
+function renderPlayersList() {
+    const container = document.getElementById('players-list');
+    container.innerHTML = '';
+    
+    allPlayers.forEach(player => {
+        if (selectedPlayers.find(p => p.name === player.name)) return;
+        
+        const item = document.createElement('div');
+        item.className = 'player-item';
+        item.innerHTML = `
+            <span class="player-name">${player.name}</span>
+            <span class="player-info">${player.team} - ${player.position}</span>
+            <span class="player-stats">${player.ppg.toFixed(1)} PPG</span>
+            <button class="btn btn-small" onclick="selectPlayer('${player.name}')">Add</button>
+        `;
+        container.appendChild(item);
+    });
+}
+
+function selectPlayer(playerName) {
+    const player = allPlayers.find(p => p.name === playerName);
+    if (!player) return;
+    
+    if (selectedPlayers.length >= 9) {
+        alert('Team can only have 9 players');
+        return;
+    }
+    
+    selectedPlayers.push(player);
+    renderSelectedPlayers();
+    renderPlayersList();
+}
+
+function removePlayer(playerName) {
+    selectedPlayers = selectedPlayers.filter(p => p.name !== playerName);
+    activeLineup = activeLineup.filter(name => name !== playerName);
+    renderSelectedPlayers();
+    renderPlayersList();
+}
+
+function toggleLineup(playerName) {
+    const index = activeLineup.indexOf(playerName);
+    if (index > -1) {
+        activeLineup.splice(index, 1);
+    } else {
+        if (activeLineup.length >= 7) {
+            alert('Lineup can only have 7 active players');
+            return;
+        }
+        activeLineup.push(playerName);
+    }
+    renderSelectedPlayers();
+}
+
+function renderSelectedPlayers() {
+    const container = document.getElementById('selected-players-list');
+    const lineupContainer = document.getElementById('lineup-players-list');
+    
+    container.innerHTML = '';
+    lineupContainer.innerHTML = '';
+    
+    selectedPlayers.forEach(player => {
+        const isActive = activeLineup.includes(player.name);
+        const item = document.createElement('div');
+        item.className = `player-item ${isActive ? 'active' : ''}`;
+        item.innerHTML = `
+            <span class="player-name">${player.name}</span>
+            <span class="player-info">${player.team} - ${player.position}</span>
+            <button class="btn btn-small" onclick="toggleLineup('${player.name}')">
+                ${isActive ? 'Remove from Lineup' : 'Add to Lineup'}
+            </button>
+            <button class="btn btn-small btn-danger" onclick="removePlayer('${player.name}')">Remove</button>
+        `;
+        container.appendChild(item);
+        
+        if (isActive) {
+            const lineupItem = document.createElement('div');
+            lineupItem.className = 'player-item active';
+            lineupItem.innerHTML = `
+                <span class="player-name">${player.name}</span>
+                <span class="player-info">${player.team} - ${player.position}</span>
+                <button class="btn btn-small" onclick="toggleLineup('${player.name}')">Remove</button>
+            `;
+            lineupContainer.appendChild(lineupItem);
+        }
+    });
+}
+
+function showCreateTeamModal() {
+    document.getElementById('create-team-modal').style.display = 'block';
+    selectedPlayers = [];
+    activeLineup = [];
+    renderSelectedPlayers();
+}
+
+function closeModal() {
+    document.getElementById('create-team-modal').style.display = 'none';
+}
+
+function createTeam() {
+    const teamName = document.getElementById('team-name-input').value;
+    const owner = document.getElementById('team-owner-input').value || teamName;
+    
+    if (!teamName) {
+        alert('Please enter a team name');
+        return;
+    }
+    
+    if (selectedPlayers.length !== 9) {
+        alert(`Team must have exactly 9 players. Currently have ${selectedPlayers.length}`);
+        return;
+    }
+    
+    if (activeLineup.length !== 7) {
+        alert(`Lineup must have exactly 7 active players. Currently have ${activeLineup.length}`);
+        return;
+    }
+    
+    fetch('/api/teams', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            name: teamName,
+            owner: owner,
+            players: selectedPlayers.map(p => p.name)
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            // Update lineup
+            fetch(`/api/teams/${teamName}`, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({lineup: activeLineup})
+            })
+            .then(() => {
+                closeModal();
+                loadTeams();
+                alert('Team created successfully!');
+            });
+        } else {
+            alert('Error: ' + data.message);
+        }
+    })
+    .catch(error => {
+        alert('Error creating team: ' + error);
+    });
+}
+
+function loadTeams() {
+    fetch('/api/teams')
+        .then(response => response.json())
+        .then(data => {
+            renderTeams(data);
+        })
+        .catch(error => console.error('Error loading teams:', error));
+}
+
+function renderTeams(teams) {
+    const container = document.getElementById('teams-list');
+    container.innerHTML = '';
+    
+    teams.forEach(team => {
+        const card = document.createElement('div');
+        card.className = 'team-card';
+        card.innerHTML = `
+            <h3>${team.name}</h3>
+            <p class="team-owner">Owner: ${team.owner}</p>
+            <p class="team-players">Players: ${team.player_count}/9</p>
+            <div class="team-players-list">
+                ${team.players.map(p => `
+                    <span class="player-tag">${p.name} (${p.team})</span>
+                `).join('')}
+            </div>
+        `;
+        container.appendChild(card);
+    });
+}
+</script>
+{% endblock %}
+
